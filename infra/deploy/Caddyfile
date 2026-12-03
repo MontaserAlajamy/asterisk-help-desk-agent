@@ -1,0 +1,43 @@
+# HTTPS for the AI support line. Caddy gets and renews the Let's Encrypt certificate itself (HTTP-01 on port 80).
+{
+	admin off
+}
+
+{$DOMAIN} {
+	encode gzip
+	# chat screenshots arrive as base64, up to ~6 MB
+	request_body {
+		max_size 8MB
+	}
+
+	# the gateway's call list and dialplan hook are for Asterisk and the host only
+	@private path /calls /calls/*/next
+	handle @private {
+		respond 404
+	}
+	# the browser phone's SIP over secure WebSocket, to Asterisk's plain WebSocket on localhost
+	handle /ws {
+		reverse_proxy 127.0.0.1:8088
+	}
+	# chat page, call button, live call flow, agent API: the voice gateway with the agent inside
+	handle {
+		reverse_proxy 127.0.0.1:8090
+	}
+
+	@phoneconfig path /phone-config.js */phone-config.js
+	header @phoneconfig >Cache-Control no-store
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; connect-src 'self' wss://{$DOMAIN}; img-src 'self' data:; frame-ancestors 'none'"
+		Permissions-Policy "microphone=(self)"
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+		-Server
+	}
+}
+
+# container healthcheck only (loopback, plain HTTP)
+http://127.0.0.1:8081 {
+	bind 127.0.0.1
+	respond /healthz "ok" 200
+}

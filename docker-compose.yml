@@ -1,0 +1,98 @@
+# The whole call centre on one server: Asterisk + the voice gateway with its agent inside.
+#   cp .env.example .env   # fill in passwords and keys
+#   docker compose up -d --build
+# Host networking keeps SIP/RTP simple (no NAT mapping of the RTP range); all services talk over 127.0.0.1.
+# Every container: no new privileges, all capabilities dropped except the few its start-up needs, memory and
+# process limits (the server is a t3.small with 2 GB).
+services:
+  # Postgres + pgvector for tickets, runbooks and run logs (~100 MB RAM). Bound to localhost only: the gateway and
+  # Asterisk use host networking, so they reach it on 127.0.0.1:5432. Local runs and tests keep using SQLite.
+  db:
+    image: pgvector/pgvector:pg16  # same tag as the live database volume; pin by digest after checking its version
+    restart: unless-stopped
+    ports: ["127.0.0.1:5432:5432"]
+    environment:
+      POSTGRES_USER: helpdesk
+      POSTGRES_DB: helpdesk
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+    command: ["postgres", "-c", "shared_buffers=64MB", "-c", "max_connections=30", "-c", "work_mem=4MB"]
+    volumes: ["pgdata:/var/lib/postgresql/data"]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETUID, SETGID] # the entrypoint fixes ownership, then drops to postgres
+    mem_limit: 300m
+    pids_limit: 128
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U helpdesk -d helpdesk"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  gateway:
+    build: .
+    network_mode: host
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DEMO_MODE: ${DEMO_MODE:-1}        # 1 = public demo (simulated services, per-visitor isolation, limits)
+      ADMIN_TOKEN: ${ADMIN_TOKEN:-}     # required when DEMO_MODE=0: Bearer token for tickets and approvals
+      BIND_HOST: 127.0.0.1 # Caddy (or a local browser) is the only way in
+      # the agent runs inside the gateway (chat page + API on :8090)
+      LLM_PROVIDER: openai
+      LLM_MODEL: ${BRAIN_MODEL:-anthropic/claude-haiku-5.5}
+      OPENAI_BASE_URL: https://openrouter.ai/api/v1
+      OPENAI_API_KEY: ${OPENROUTER_API_KEY:?set OPENROUTER_API_KEY}
+      DATABASE_URL: postgresql+asyncpg://helpdesk:${POSTGRES_PASSWORD}@127.0.0.1:5432/helpdesk
+      MIGRATE_ON_START: ${MIGRATE_ON_START:-1}  # Alembic upgrade head when the API starts
+      STT_ENGINE: ${STT_ENGINE:-elevenlabs}
+      TTS_ENGINE: ${TTS_ENGINE:-elevenlabs}
+      ELEVENLABS_API_KEY: ${ELEVENLABS_API_KEY:-}
+      ELEVEN_VOICE: ${ELEVEN_VOICE:-rUaPbzcZIu8df8iNL9WZ}
+    volumes: ["voice-cache:/app/models/cache", "agent-data:/data"]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL] # runs as the unprivileged app user on ports above 1024
+    mem_limit: 700m
+    pids_limit: 256
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8090/healthz')"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 60s
+
+  asterisk:
+    build: ./asterisk
+    network_mode: host
+    restart: unless-stopped
+    depends_on:
+      gateway:
+        condition: service_healthy
+    environment:
+      SIP_PASS_1001: ${SIP_PASS_1001:?set SIP_PASS_1001}
+      SIP_PASS_2001: ${SIP_PASS_2001:?set SIP_PASS_2001}
+      SIP_PASS_WEBRTC: ${SIP_PASS_WEBRTC:?set SIP_PASS_WEBRTC}
+      WSS_HOST: ${WSS_HOST:-localhost}
+      TRUNK_HOST: ${TRUNK_HOST:-}
+      TRUNK_USER: ${TRUNK_USER:-}
+      TRUNK_PASS: ${TRUNK_PASS:-}
+    volumes: ["recordings:/var/spool/asterisk/monitor"]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    # the entrypoint renders config and chowns as root; Asterisk binds 5060 and then switches to its own user
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETUID, SETGID, NET_BIND_SERVICE]
+    mem_limit: 300m
+    pids_limit: 512 # Asterisk is heavily threaded
+    healthcheck:
+      test: ["CMD", "asterisk", "-rx", "core show version"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+volumes:
+  pgdata:
+  agent-data:
+  voice-cache:
+  recordings:

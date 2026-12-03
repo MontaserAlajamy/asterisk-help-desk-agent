@@ -1,0 +1,59 @@
+# AWS additions on top of ../../docker-compose.yml (used by deploy.sh):
+#   - Caddy on 80/443 with a Let's Encrypt certificate for $DOMAIN
+#   - every container's log goes to CloudWatch Logs (/ai-support-line), through the server's IAM role
+#   - call recordings in a host folder that the upload timer moves to S3
+#   - the public demo settings for the agent (per-visitor isolation, abuse limits)
+x-logs: &logs
+  logging:
+    driver: awslogs
+    options:
+      awslogs-region: ${AWS_REGION:?set AWS_REGION}
+      awslogs-group: ${LOG_GROUP:-/ai-support-line}
+      awslogs-create-group: "false"
+      mode: non-blocking # a CloudWatch hiccup must not stall a call
+      max-buffer-size: 4m
+      tag: "{{.Name}}"
+
+services:
+  db:
+    <<: *logs
+  gateway:
+    <<: *logs
+    environment:
+      DEMO_MODE: "1"
+      DEMO_MAX_MESSAGE: "4000"
+  asterisk:
+    <<: *logs
+    environment:
+      EXTERNAL_IP: ${EXTERNAL_IP:?set EXTERNAL_IP}
+      LOCAL_NET: ${LOCAL_NET:-172.16.0.0/12}
+    volumes: ["/srv/ai-support-line/recordings:/var/spool/asterisk/monitor"]
+  caddy:
+    <<: *logs
+    image: caddy:2.10.2
+    network_mode: host
+    restart: unless-stopped
+    depends_on:
+      gateway:
+        condition: service_healthy
+      asterisk:
+        condition: service_healthy
+    environment:
+      DOMAIN: ${DOMAIN:?set DOMAIN}
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE] # 80 and 443
+    mem_limit: 128m
+    pids_limit: 128
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8081/healthz"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+    volumes:
+      - ./infra/deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+
+volumes:
+  caddy-data:
