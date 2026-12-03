@@ -1,0 +1,17 @@
+/* The simple public page: the phone and the chat, nothing else. Tokens and components come from app.css. */
+.try { max-width: 620px; margin: 0 auto; padding: 12px 16px 32px; display: flex; flex-direction: column; gap: 16px; }
+.try-head { display: flex; align-items: center; justify-content: space-between; min-height: 52px; }
+.try-head .brand { display: inline-flex; align-items: center; gap: 10px; }
+.try-intro h1 { font-size: clamp(28px, 7vw, 40px); line-height: 1.08; letter-spacing: -0.03em; margin: 8px 0 10px; }
+.try-intro h1 span { color: var(--muted); }
+.try-intro p { margin: 0; color: var(--muted); font-size: 16px; }
+.try-intro .intro-ar { display: inline-block; margin-inline-start: 6px; color: var(--text); }
+.phone-card.call-panel { margin: 0; flex-direction: column; align-items: stretch; gap: 14px; padding: 20px; border: 1px solid var(--border); border-radius: var(--r-panel); }
+.phone-card .call-btns .btn { flex: 1 1 auto; min-height: 52px; font-size: 16px; }
+.phone-card .btn.call { width: 100%; }
+.phone-card .call-timer { font-size: 18px; text-align: center; flex: 0 0 auto; align-self: center; }
+.phone-tip { margin: 0; font-size: 13px; color: var(--muted); }
+.try .chat .messages { max-height: 52vh; min-height: 140px; }
+.try-foot { color: var(--faint); font-size: 13px; text-align: center; }
+.try-foot p { margin: 4px 0; }
+.phone-card .call-info { flex: none; }

@@ -316,3 +316,12 @@ def test_demo_decision_records_the_visitor(tmp_path):
         assert c.post("/v1/actions/1/approve", headers=B).status_code == 404
         r = c.post("/v1/actions/1/approve", headers=A)
         assert r.status_code == 200 and r.json()["decided_by"] == "visitor-aaaa"
+
+
+def test_simple_try_page_has_only_the_phone_and_the_chat(tmp_path):
+    with client(tmp_path, [], demo=True, provider="fake") as c:
+        page = c.get("/try.html").text
+        js, css = c.get("/try.js"), c.get("/try.css")
+    assert js.status_code == 200 and "HelpdeskPage" in js.text and css.status_code == 200
+    assert 'id="call-btn"' in page and 'id="composer"' in page and 'src="call.js?v=' in page
+    assert "flow-stage" not in page and "cf-stage" not in page  # no diagrams on the public page

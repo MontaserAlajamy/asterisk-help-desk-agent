@@ -152,7 +152,7 @@
     }
     say("calling", "calling");
     startCall();
-    if (window.matchMedia("(max-width: 900px)").matches) (document.getElementById("cf-card") || document.getElementById("flow-card")).scrollIntoView({ behavior: "auto", block: "start" });
+    if (window.matchMedia("(max-width: 900px)").matches) { const t = document.getElementById("cf-card") || document.getElementById("flow-card"); if (t) t.scrollIntoView({ behavior: "auto", block: "start" }); }
   });
   el.hang.addEventListener("click", () => {   // always ends the call on this side, even if the BYE fails
     const s0 = session;

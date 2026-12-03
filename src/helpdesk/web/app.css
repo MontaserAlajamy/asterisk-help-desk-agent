@@ -140,6 +140,7 @@ textarea { caret-color: var(--accent); }
 .msg.thinking .bubble { color: var(--muted); }
 .msg.thinking .bubble::after { content: ""; display: inline-block; width: 1.2em; text-align: start; animation: dots 1.2s steps(4) infinite; }
 .msg.phone .bubble { background: var(--ok-soft); }
+.msg.user.phone .bubble { color: var(--text); }
 .badges { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
 .badge { font-size: 12px; padding: 2px 8px; border-radius: 999px; background: var(--surface-2); color: var(--muted); display: inline-flex; align-items: center; gap: 4px; }
 .badge.human { background: var(--warn-soft); color: var(--warn); }

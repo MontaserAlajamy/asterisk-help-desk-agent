@@ -4,6 +4,13 @@ An AI IT-support line that answers by phone and in a chat page, in Arabic or Eng
 
 The phone gateway (`src/voice_agent`) and the agent (`src/helpdesk`) run in one Python process. All data in the repo is synthetic.
 
+## Two pages
+
+| Page | For | What it shows |
+|---|---|---|
+| `/try.html` | anyone who wants to try it | a browser phone and a chat, nothing else; the call's words appear in the chat |
+| `/` | engineers and reviewers | the same chat and phone, plus two live diagrams: the agent's tool loop and the call centre (Asterisk, listening, speech to text, agent, voice reply), driven by each call's events |
+
 ## Architecture
 
 ```mermaid
