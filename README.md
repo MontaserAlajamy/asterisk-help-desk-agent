@@ -4,6 +4,8 @@ An AI IT-support line that answers by phone and in a chat page, in Arabic or Eng
 
 The phone gateway (`src/voice_agent`) and the agent (`src/helpdesk`) run in one Python process. All data in the repo is synthetic.
 
+**Live demo:** [voice.alajamy.site/try.html](https://voice.alajamy.site/try.html) (browser phone and chat) · [engineer console](https://voice.alajamy.site) (live agent and call-centre diagrams). To save cost the server may be paused between demos.
+
 ## Two pages
 
 | Page | For | What it shows |
