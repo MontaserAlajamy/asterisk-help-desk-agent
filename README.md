@@ -22,10 +22,10 @@ flowchart LR
     A -->|AudioSocket| G
     subgraph G["Voice gateway (one Python process)"]
         direction TB
-        V["VAD + barge-in<br/>pause / resume"] --> S["Scribe STT"]
+        V["VAD + barge-in<br/>pause / resume"] --> S["Speech to text<br/>(audio LLM or Scribe)"]
         S --> AG["Agent: tool loop, guards,<br/>approvals, runbook search, tickets"]
         AG --> F["Filler lines"]
-        AG --> T["Flash TTS"]
+        AG --> T["Neural voice<br/>(Edge or Flash)"]
     end
     AG --> D[("Postgres + pgvector")]
     C -->|"chat page, API, live events"| G
@@ -35,9 +35,9 @@ flowchart LR
     L["Start Lambda"] -.->|starts the server| EC2["EC2"]
 ```
 
-- **Listen:** voice activity detection cuts the caller's speech into turns. ElevenLabs Scribe writes it down and tells Arabic from English. Local faster-whisper is the fallback.
+- **Listen:** voice activity detection cuts the caller's speech into turns. An audio model (Gemini Flash-Lite through OpenRouter, the same key as the agent) writes it down and tells Arabic from English; ElevenLabs Scribe is the other option. Local faster-whisper is the fallback.
 - **Think:** each turn goes to the agent with the call so far and the rule "this is a phone call: short sentences, one question at a time". The model is `anthropic/claude-haiku-5.5` through OpenRouter.
-- **Speak:** ElevenLabs Flash, sentence by sentence, so the first sentence plays while the rest is made. Piper (local) is the free fallback.
+- **Speak:** neural voices (Edge: an Emirati Arabic and an English voice, no account needed; or ElevenLabs Flash), sentence by sentence, so the first sentence plays while the rest is made. Piper (local) is the fallback.
 - **Barge-in:** when the caller starts talking, the agent stops speaking and resumes if it was only noise.
 - **Slow turns:** if thinking takes more than 1.2 s, a short filler line plays.
 - **Hand-off:** if the caller asks for a person, or a ticket needs one, the dialplan moves the call to the `engineers` queue. The call transcript is added to the ticket.
@@ -115,8 +115,10 @@ Read in `src/helpdesk/config.py`, `src/helpdesk/api.py`, `src/helpdesk/vision.py
 | `DEMO_MODE` | off | public demo: simulated services, per-visitor isolation, rate limits |
 | `DEMO_MAX_MESSAGE` | `500` | longest chat message in demo mode (AWS compose sets 4000 for the phone line) |
 | `HELPDESK_URL` | unset | use a separate agent service instead of the in-process agent |
-| `STT_ENGINE` | `elevenlabs` if a key is set, else `local` | `elevenlabs` or `local` (faster-whisper) |
-| `TTS_ENGINE` | `piper` (compose: `elevenlabs`) | `piper` or `elevenlabs` |
+| `STT_ENGINE` | `elevenlabs` if a key is set, else `local` (compose: `llm`) | `llm` (audio model through the OpenAI-compatible API, OpenRouter by default), `elevenlabs` or `local` (faster-whisper) |
+| `STT_MODEL` | `google/gemini-3.5-flash-lite,google/gemini-3-flash-preview` | `llm` engine: audio models, tried in order |
+| `TTS_ENGINE` | `piper` (compose: `edge`) | `edge` (free Microsoft neural voices), `piper` or `elevenlabs` |
+| `EDGE_VOICE_AR`, `EDGE_VOICE_EN` | `ar-AE-HamdanNeural`, `en-US-AndrewNeural` | `edge` engine voices |
 | `ELEVENLABS_API_KEY` | none | ElevenLabs key for Scribe and Flash |
 | `ELEVEN_VOICE` | `rUaPbzcZIu8df8iNL9WZ` | ElevenLabs voice id |
 | `ELEVEN_MODEL` | `eleven_flash_v2_5` | ElevenLabs TTS model |
@@ -187,6 +189,7 @@ The Elastic IP costs about $3.6 a month even when the server is stopped. Prices 
 | Piper voices (`en_US-lessac-medium`, `ar_JO-kareem-medium`) | check each voice card | downloaded by `scripts/get_voices.sh`, not stored in the repo |
 | faster-whisper, Whisper models | MIT | local STT fallback |
 | ElevenLabs | service terms | Scribe STT and Flash TTS over the API |
-| OpenRouter | service terms | model gateway |
+| OpenRouter | service terms | model gateway (agent model and the audio model that transcribes) |
+| edge-tts (Microsoft Edge read-aloud voices) | LGPL library; voices under Microsoft's terms | default phone voices; for a production line use a paid TTS service |
 
 This project is MIT licensed ([LICENSE](LICENSE)).

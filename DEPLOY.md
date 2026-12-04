@@ -18,7 +18,7 @@ Only 80, 443 and 10000-10100/udp are open. Caddy terminates TLS on 443 and the b
 ## What the server needs
 | Mode | RAM | Notes |
 |---|---|---|
-| Cloud voice (default: ElevenLabs Scribe + Flash) | about 500 MB in total (gateway ~70 MB, Asterisk ~90 MB, Helpdesk ~150 MB, Postgres ~100 MB) | fits a 1 GB VM with swap |
+| Cloud voice (default: audio LLM + Edge voices; or ElevenLabs Scribe + Flash) | about 500 MB in total (gateway ~70 MB, Asterisk ~90 MB, Helpdesk ~150 MB, Postgres ~100 MB) | fits a 1 GB VM with swap |
 | Local voice (Whisper + Piper, no voice API costs) | about 1.5 GB | 2 CPU cores minimum; replies are slower |
 
 Ports (nothing is opened by the scripts; open them yourself):
@@ -31,7 +31,7 @@ Ports (nothing is opened by the scripts; open them yourself):
 ## Steps
 ```bash
 git clone <this repo> voice-agent && cd voice-agent
-cp .env.example .env          # set OPENROUTER_API_KEY, ELEVENLABS_API_KEY, the SIP passwords, WSS_HOST
+cp .env.example .env          # set OPENROUTER_API_KEY (ELEVENLABS_API_KEY only for STT/TTS_ENGINE=elevenlabs), the SIP passwords, WSS_HOST
 docker compose up -d --build  # postgres (127.0.0.1:5432), gateway (9092 / 8090), asterisk
 docker compose logs -f gateway
 ```

@@ -46,8 +46,11 @@ services:
       OPENAI_API_KEY: ${OPENROUTER_API_KEY:?set OPENROUTER_API_KEY}
       DATABASE_URL: postgresql+asyncpg://helpdesk:${POSTGRES_PASSWORD}@127.0.0.1:5432/helpdesk
       MIGRATE_ON_START: ${MIGRATE_ON_START:-1}  # Alembic upgrade head when the API starts
-      STT_ENGINE: ${STT_ENGINE:-elevenlabs}
-      TTS_ENGINE: ${TTS_ENGINE:-elevenlabs}
+      # speech: "llm" (audio model on OpenRouter, same key as the agent) + "edge" (free voices) need no other account;
+      # set STT_ENGINE=elevenlabs and TTS_ENGINE=elevenlabs for ElevenLabs Scribe + Flash
+      STT_ENGINE: ${STT_ENGINE:-llm}
+      STT_MODEL: ${STT_MODEL:-google/gemini-3.5-flash-lite,google/gemini-3-flash-preview}
+      TTS_ENGINE: ${TTS_ENGINE:-edge}
       ELEVENLABS_API_KEY: ${ELEVENLABS_API_KEY:-}
       ELEVEN_VOICE: ${ELEVEN_VOICE:-rUaPbzcZIu8df8iNL9WZ}
     volumes: ["voice-cache:/app/models/cache", "agent-data:/data"]

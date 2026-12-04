@@ -1,13 +1,19 @@
-"""Listening (faster-whisper) and speaking (Piper), both local. All audio in and out is 8 kHz int16 mono."""
+"""Listening and speaking, local (faster-whisper, Piper) or cloud (ElevenLabs, an audio LLM, Edge voices).
+
+All audio in and out is 8 kHz int16 mono."""
 
 from __future__ import annotations
 
+import asyncio
+import base64
 import contextlib
 import hashlib
 import io
+import json
 import logging
 import os
 import re
+import subprocess
 import tempfile
 import threading
 import wave
@@ -109,9 +115,95 @@ class ScribeListener:
         return Heard(text=text, language=lang, seconds=seconds)
 
 
-def make_listener() -> Listener | ScribeListener:
-    engine = os.environ.get("STT_ENGINE", "elevenlabs" if os.environ.get("ELEVENLABS_API_KEY") else "local")
-    return ScribeListener() if engine == "elevenlabs" else Listener()
+class LLMListener:
+    """Speech to text with an audio-capable model through an OpenAI-compatible API (OpenRouter by default).
+
+    No extra account: it uses the same key as the agent. Models are tried in order (``STT_MODEL``, comma-separated);
+    if all fail, local Whisper takes the turn.
+    """
+
+    PROMPT = ("You transcribe one turn of an IT-support phone call. The caller speaks Arabic (any dialect) or English "
+              "and often mixes English IT words into Arabic. Write exactly what was said, in its own script; keep "
+              "English terms such as VPN, Outlook or Wi-Fi in Latin letters. Never translate, answer or add words. "
+              'Reply only with JSON: {"text": "...", "language": "ar" or "en"}. If there is no speech, text is "".')
+
+    def __init__(self) -> None:
+        import httpx
+
+        self.key = os.environ.get("STT_API_KEY") or os.environ.get("OPENAI_API_KEY", "")
+        if not self.key:
+            raise RuntimeError("STT_API_KEY / OPENAI_API_KEY is not set")
+        self.url = (os.environ.get("STT_BASE_URL") or os.environ.get("OPENAI_BASE_URL")
+                    or "https://openrouter.ai/api/v1").rstrip("/") + "/chat/completions"
+        self.models = [m.strip() for m in os.environ.get(
+            "STT_MODEL", "google/gemini-3.5-flash-lite,google/gemini-3-flash-preview").split(",") if m.strip()]
+        self.client = httpx.Client(timeout=float(os.environ.get("STT_TIMEOUT", "8")))
+        self._local: Listener | None = None
+        self.seconds = 0.0
+
+    def local(self) -> Listener:
+        if self._local is None:
+            self._local = Listener()
+        return self._local
+
+    def _ask(self, model: str, wav: bytes) -> dict:
+        audio = base64.b64encode(wav).decode()
+        r = self.client.post(self.url, headers={"Authorization": f"Bearer {self.key}"}, json={
+            "model": model, "temperature": 0,
+            "messages": [{"role": "system", "content": self.PROMPT},
+                         {"role": "user", "content": [{"type": "input_audio",
+                                                       "input_audio": {"data": audio, "format": "wav"}}]}]})
+        r.raise_for_status()
+        return parse_transcript(r.json()["choices"][0]["message"]["content"] or "")
+
+    def hear(self, pcm8k: bytes) -> Heard:
+        wav = to_wav(pcm8k)
+        body = None
+        for model in self.models:
+            try:
+                body = self._ask(model, wav)
+                break
+            except Exception as e:
+                log.warning("STT model %s failed (%s)", model, type(e).__name__)
+        if body is None:
+            log.warning("all STT models failed; using local Whisper")
+            return self.local().hear(pcm8k)
+        text = re.sub(r"\[[^\]]*\]|\([^)]*\)", " ", body.get("text") or "")
+        text = re.sub(r"\s+", " ", text).strip()
+        lang = "ar" if re.search(r"[\u0600-\u06FF]", text) else "en"
+        seconds = len(pcm8k) / 2 / PHONE_RATE
+        self.seconds += seconds
+        return Heard(text=text, language=lang, seconds=seconds)
+
+
+def to_wav(pcm8k: bytes) -> bytes:
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(PHONE_RATE)
+        w.writeframes(pcm8k)
+    return buf.getvalue()
+
+
+def parse_transcript(content: str) -> dict:
+    """The model's JSON reply, also when wrapped in a code fence; plain text is taken as the transcript."""
+    m = re.search(r"\{.*\}", content, re.S)
+    if m:
+        with contextlib.suppress(ValueError):
+            body = json.loads(m.group(0))
+            if isinstance(body, dict):
+                return {"text": str(body.get("text") or ""), "language": str(body.get("language") or "")}
+    return {"text": content.strip().strip("`").strip(), "language": ""}
+
+
+def make_listener() -> Listener | ScribeListener | LLMListener:
+    engine = os.environ.get("STT_ENGINE", "elevenlabs" if os.environ.get("ELEVENLABS_API_KEY") else "local").lower()
+    if engine == "elevenlabs":
+        return ScribeListener()
+    if engine in ("llm", "openrouter"):
+        return LLMListener()
+    return Listener()
 
 
 class Speaker:
@@ -206,9 +298,65 @@ def write_atomic(path: Path, data: bytes) -> None:
         raise
 
 
-def make_speaker() -> Speaker | ElevenSpeaker:
-    if os.environ.get("TTS_ENGINE", "piper").lower() == "elevenlabs":
+class EdgeSpeaker:
+    """Free neural voices (Microsoft Edge read-aloud), one voice per language; no account or key.
+
+    Fixed phrases are cached on disk like ElevenSpeaker. Any error falls back to Piper for that sentence.
+    """
+
+    VOICES = {"ar": "ar-AE-HamdanNeural", "en": "en-US-AndrewNeural"}
+
+    def __init__(self, fallback: Speaker | None = None) -> None:
+        self.voices = {"ar": os.environ.get("EDGE_VOICE_AR", self.VOICES["ar"]),
+                       "en": os.environ.get("EDGE_VOICE_EN", self.VOICES["en"])}
+        self.rate = os.environ.get("EDGE_RATE", "+0%")
+        self.fallback = fallback
+        self.cache = MODELS / "cache"
+        self.cache.mkdir(parents=True, exist_ok=True)
+        self.chars = 0
+
+    async def _mp3(self, text: str, voice: str) -> bytes:
+        import edge_tts
+
+        out = bytearray()
+        async for chunk in edge_tts.Communicate(text, voice, rate=self.rate,
+                                                proxy=os.environ.get("HTTPS_PROXY") or None).stream():
+            if chunk["type"] == "audio":
+                out += chunk["data"]
+        return bytes(out)
+
+    def say(self, text: str, language: str, cache: bool = False) -> bytes:
+        text = clean_for_speech(text)
+        if not text:
+            return b""
+        voice = self.voices.get(language) or self.voices["en"]
+        path = self.cache / (hashlib.sha1(f"edge|{voice}|{self.rate}|{text}".encode()).hexdigest() + ".pcm")
+        if cache and path.exists():
+            return path.read_bytes()
+        try:
+            mp3 = asyncio.run(asyncio.wait_for(self._mp3(text, voice), timeout=10))
+            if not mp3:
+                raise RuntimeError("no audio")
+            pcm = subprocess.run(["ffmpeg", "-v", "error", "-f", "mp3", "-i", "pipe:0", "-ac", "1",
+                                  "-ar", str(PHONE_RATE), "-f", "s16le", "pipe:1"],
+                                 input=mp3, capture_output=True, check=True, timeout=10).stdout
+            self.chars += len(text)
+        except Exception as e:  # never go silent: fall back to the local voice
+            log.warning("Edge voice failed (%s); using Piper", type(e).__name__)
+            if self.fallback is None:
+                self.fallback = Speaker()
+            return self.fallback.say(text, language)
+        if cache:
+            write_atomic(path, pcm)
+        return pcm
+
+
+def make_speaker() -> Speaker | ElevenSpeaker | EdgeSpeaker:
+    engine = os.environ.get("TTS_ENGINE", "piper").lower()
+    if engine == "elevenlabs":
         return ElevenSpeaker()
+    if engine == "edge":
+        return EdgeSpeaker()
     return Speaker()
 
 
